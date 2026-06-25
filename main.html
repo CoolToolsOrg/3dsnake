@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0, touch-action: manipulation">
+  <title>3D Nostalgic Snake • First Person</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: 'Courier New', Courier, monospace;
+    }
+    #info {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      color: #00ff88;
+      background: rgba(0, 0, 0, 0.75);
+      padding: 10px 20px;
+      border-radius: 12px;
+      letter-spacing: 2px;
+      text-shadow: 0 0 10px #00ff88;
+      backdrop-filter: blur(5px);
+      pointer-events: none;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.6);
+    }
+    #score {
+      font-size: 2.2rem;
+      font-weight: bold;
+      margin-left: 8px;
+    }
+    #controls {
+      position: absolute;
+      bottom: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 20px;
+      background: rgba(20, 20, 30, 0.8);
+      padding: 15px 25px;
+      border-radius: 60px;
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.25);
+      color: #ccc;
+      font-size: 0.9rem;
+      letter-spacing: 1px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.7);
+      z-index: 10;
+      flex-wrap: wrap;
+      justify-content: center;
+      pointer-events: auto;
+    }
+    .key {
+      background: #222;
+      border-radius: 8px;
+      padding: 4px 10px;
+      color: #00ff88;
+      font-weight: bold;
+      margin: 0 4px;
+      border: 1px solid #00ff88;
+    }
+    @media (max-width: 700px) {
+      #controls {
+        gap: 8px;
+        padding: 12px 18px;
+        font-size: 0.7rem;
+        bottom: 20px;
+      }
+      #info {
+        top: 10px;
+        padding: 6px 14px;
+        font-size: 0.9rem;
+      }
+      #score {
+        font-size: 1.6rem;
+      }
+    }
+    .direction-indicator {
+      position: absolute;
+      bottom: 120px;
+      left: 20px;
+      color: rgba(255,255,255,0.6);
+      background: rgba(0,0,0,0.5);
+      padding: 5px 12px;
+      border-radius: 20px;
+      font-size: 0.8rem;
+    }
+    button {
+      background: transparent;
+      border: 1px solid #00ff88;
+      color: #00ff88;
+      border-radius: 20px;
+      padding: 6px 16px;
+      font-family: inherit;
+      cursor: pointer;
+      transition: 0.2s;
+      font-weight: bold;
+    }
+    button:hover {
+      background: #00ff88;
+      color: #000;
+    }
+  </style>
+</head>
+<body>
+  <div id="info">
+    🐍 SNAKE 3D <span style="color:#fff;">|</span> LENGTH <span id="score">3</span>
+  </div>
+  <div class="direction-indicator" id="dirDisplay">⬆️ NORTH</div>
+  <div id="controls">
+    <span><span class="key">WASD</span> or <span class="key">⬆️⬇️⬅️➡️</span></span>
+    <span style="margin:0 5px;">|</span>
+    <span>📱 SWIPE</span>
+    <button id="restartBtn">↺ RESTART</button>
+  </div>
+
+  <!-- Import maps and libraries -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.128.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.128.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+    // ---------- CONFIGURATION ----------
+    const GRID_SIZE = 20;            // 20x20 logical grid
+    const CELL_SIZE = 1.8;          // world units per cell
+    const MOVE_INTERVAL_MS = 150;   // snake speed (lower = faster)
+    
+    // Directions: right, left, up, down (relative to grid)
+    const DIR = {
+      RIGHT: { x: 1, y: 0, name: 'EAST' },
+      LEFT:  { x: -1, y: 0, name: 'WEST' },
+      UP:    { x: 0, y: -1, name: 'NORTH' },  // in 3D: y is forward/backward? We'll use XZ plane: X horizontal, Z vertical. 
+      DOWN:  { x: 0, y: 1, name: 'SOUTH' }
+    };
+    
+    // Map keys to directions (using XZ plane: X = left/right, Z = forward/backward)
+    // For first person: forward = -Z (north), backward = +Z (south), left = -X (west), right = +X (east)
+    const keyDirectionMap = {
+      'ArrowUp':    { x: 0, z: -1, name: 'NORTH' },
+      'ArrowDown':  { x: 0, z: 1, name: 'SOUTH' },
+      'ArrowLeft':  { x: -1, z: 0, name: 'WEST' },
+      'ArrowRight': { x: 1, z: 0, name: 'EAST' },
+      'KeyW':       { x: 0, z: -1, name: 'NORTH' },
+      'KeyS':       { x: 0, z: 1, name: 'SOUTH' },
+      'KeyA':       { x: -1, z: 0, name: 'WEST' },
+      'KeyD':       { x: 1, z: 0, name: 'EAST' }
+    };
+    
+    // ---------- GAME STATE ----------
+    let snake = [
+      { x: 10, z: 10 },  // head
+      { x: 9, z: 10 },
+      { x: 8, z: 10 }
+    ];
+    let food = { x: 14, z: 10 };
+    let direction = { x: 1, z: 0, name: 'EAST' }; // start moving right
+    let nextDirection = { x: 1, z: 0, name: 'EAST' };
+    let gameActive = true;
+    let gameOverFlag = false;
+    let score = snake.length;
+    let moveTimer = null;
+    
+    // Prevent rapid direction changes within same tick
+    let directionChangedThisTick = false;
+    
+    // ---------- THREE.JS SETUP ----------
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0a0a18);
+    scene.fog = new THREE.Fog(0x0a0a18, 8, 35);
+    
+    // Camera: First person perspective
+    const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.2, 60);
+    camera.position.set(0, 1.6, 0); // will be updated relative to head
+    
+    // Renderers
+    const renderer = new THREE.WebGLRenderer({ 
+      antialias: true,
+      powerPreference: "high-performance"
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setClearColor(0x0a0a18);
+    document.body.appendChild(renderer.domElement);
+    
+    // CSS2 Renderer for labels
+    const labelRenderer = new CSS2DRenderer();
+    labelRenderer.setSize(window.innerWidth, window.innerHeight);
+    labelRenderer.domElement.style.position = 'absolute';
+    labelRenderer.domElement.style.top = '0px';
+    labelRenderer.domElement.style.left = '0px';
+    labelRenderer.domElement.style.pointerEvents = 'none'; // allow clicks through
+    document.body.appendChild(labelRenderer.domElement);
+    
+    // ---------- LIGHTING ----------
+    const ambientLight = new THREE.AmbientLight(0x404066);
+    scene.add(ambientLight);
+    
+    const dirLight = new THREE.DirectionalLight(0xffeedd, 1.2);
+    dirLight.position.set(10, 25, 10);
+    dirLight.castShadow = true;
+    dirLight.receiveShadow = true;
+    dirLight.shadow.mapSize.width = 512;
+    dirLight.shadow.mapSize.height = 512;
+    dirLight.shadow.camera.near = 1;
+    dirLight.shadow.camera.far = 60;
+    dirLight.shadow.camera.left = -20;
+    dirLight.shadow.camera.right = 20;
+    dirLight.shadow.camera.top = 20;
+    dirLight.shadow.camera.bottom = -20;
+    scene.add(dirLight);
+    
+    const fillLight = new THREE.PointLight(0x4466aa, 0.8, 30);
+    fillLight.position.set(-5, 3, 5);
+    scene.add(fillLight);
+    
+    // Neon grid lines and ground
+    const gridHelper = new THREE.GridHelper(GRID_SIZE * CELL_SIZE, GRID_SIZE, 0x00ff88, 0x224466);
+    gridHelper.position.y = -0.01;
+    scene.add(gridHelper);
+    
+    // Ground plane with subtle texture
+    const groundGeometry = new THREE.PlaneGeometry(GRID_SIZE * CELL_SIZE, GRID_SIZE * CELL_SIZE);
+    const groundMaterial = new THREE.MeshStandardMaterial({ 
+      color: 0x101820, 
+      roughness: 0.8,
+      metalness: 0.4,
+      emissive: new THREE.Color(0x000011)
+    });
+    const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.1;
+    ground.receiveShadow = true;
+    scene.add(ground);
+    
+    // Decorative border walls
+    const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x1a2b4a, roughness: 0.5, metalness: 0.6, emissive: new THREE.Color(0x001122) });
+    const addWall = (x, z, w, d) => {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 1.2, d), wallMaterial);
+      wall.position.set(x, 0.6, z);
+      wall.receiveShadow = true;
+      wall.castShadow = true;
+      scene.add(wall);
+    };
+    const half = (GRID_SIZE * CELL_SIZE) / 2;
+    addWall(0, -half, GRID_SIZE * CELL_SIZE, 0.4);
+    addWall(0, half, GRID_SIZE * CELL_SIZE, 0.4);
+    addWall(-half, 0, 0.4, GRID_SIZE * CELL_SIZE);
+    addWall(half, 0, 0.4, GRID_SIZE * CELL_SIZE);
+    
+    // ---------- GAME OBJECTS ----------
+    const snakeMeshes = [];
+    let foodMesh = null;
+    
+    // Create snake segment mesh
+    function createSegment(color = 0x00ff88, isHead = false) {
+      const group = new THREE.Group();
+      
+      // Body
+      const geometry = new THREE.BoxGeometry(CELL_SIZE * 0.85, CELL_SIZE * 0.7, CELL_SIZE * 0.85);
+      const material = new THREE.MeshStandardMaterial({ 
+        color: color,
+        roughness: 0.3,
+        metalness: 0.4,
+        emissive: isHead ? new THREE.Color(0x004422) : new THREE.Color(0x001100)
+      });
+      const cube = new THREE.Mesh(geometry, material);
+      cube.castShadow = true;
+      cube.receiveShadow = true;
+      cube.position.y = 0.35;
+      group.add(cube);
+      
+      // Eyes for head
+      if (isHead) {
+        const eyeGeo = new THREE.SphereGeometry(0.2, 16, 16);
+        const eyeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.1, emissive: new THREE.Color(0x333333) });
+        const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+        const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+        leftEye.position.set(-0.45, 0.7, 0.5);
+        rightEye.position.set(0.45, 0.7, 0.5);
+        group.add(leftEye);
+        group.add(rightEye);
+        
+        const pupilGeo = new THREE.SphereGeometry(0.1, 8, 8);
+        const pupilMat = new THREE.MeshStandardMaterial({ color: 0x000000 });
+        const lp = new THREE.Mesh(pupilGeo, pupilMat);
+        const rp = new THREE.Mesh(pupilGeo, pupilMat);
+        lp.position.set(-0.45, 0.65, 0.72);
+        rp.position.set(0.45, 0.65, 0.72);
+        group.add(lp);
+        group.add(rp);
+        
+        // Tongue
+        const tongueGeo = new THREE.ConeGeometry(0.12, 0.4, 6);
+        const tongueMat = new THREE.MeshStandardMaterial({ color: 0xff4466, roughness: 0.2 });
+        const tongue = new THREE.Mesh(tongueGeo, tongueMat);
+        tongue.position.set(0, 0.45, 0.85);
+        tongue.rotation.x = 0.2;
+        group.add(tongue);
+      }
+      
+      return group;
+    }
+    
+    // Create food (apple-like)
+    function createFood() {
+      const group = new THREE.Group();
+      const bodyGeo = new THREE.SphereGeometry(CELL_SIZE * 0.45, 24, 24);
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0xff3333, roughness: 0.2, metalness: 0.1, emissive: new THREE.Color(0x330000) });
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      body.position.y = 0.45;
+      group.add(body);
+      
+      // Stem
+      const stemGeo = new THREE.CylinderGeometry(0.1, 0.15, 0.4, 6);
+      const stemMat = new THREE.MeshStandardMaterial({ color: 0x8B5A2B });
+      const stem = new THREE.Mesh(stemGeo, stemMat);
+      stem.position.set(0, 0.85, 0);
+      stem.castShadow = true;
+      group.add(stem);
+      
+      // Leaf
+      const leafGeo = new THREE.SphereGeometry(0.18, 6);
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0x33aa33 });
+      const leaf = new THREE.Mesh(leafGeo, leafMat);
+      leaf.position.set(0.2, 1.0, 0.1);
+      leaf.castShadow = true;
+      group.add(leaf);
+      
+      return group;
+    }
+    
+    // Convert grid coords to world position
+    function gridToWorld(x, z) {
+      const offset = (GRID_SIZE - 1) * CELL_SIZE / 2;
+      return new THREE.Vector3(
+        x * CELL_SIZE - offset,
+        0,
+        z * CELL_SIZE - offset
+      );
+    }
+    
+    // Update all snake meshes based on snake array
+    function updateSnakeMeshes() {
+      // Remove old meshes
+      snakeMeshes.forEach(mesh => scene.remove(mesh));
+      snakeMeshes.length = 0;
+      
+      snake.forEach((segment, index) => {
+        const isHead = index === 0;
+        const color = isHead ? 0x00ff88 : 0x00cc66;
+        const mesh = createSegment(color, isHead);
+        const pos = gridToWorld(segment.x, segment.z);
+        mesh.position.copy(pos);
+        
+        // Rotate head based on direction
+        if (isHead) {
+          const angle = Math.atan2(direction.x, direction.z);
+          mesh.rotation.y = angle;
+        } else {
+          // Body segments orient toward previous segment
+          if (index > 0) {
+            const prev = snake[index - 1];
+            const angle = Math.atan2(segment.x - prev.x, segment.z - prev.z);
+            mesh.rotation.y = angle;
+          }
+        }
+        
+        scene.add(mesh);
+        snakeMeshes.push(mesh);
+      });
+    }
+    
+    function updateFoodMesh() {
+      if (foodMesh) scene.remove(foodMesh);
+      foodMesh = createFood();
+      const pos = gridToWorld(food.x, food.z);
+      foodMesh.position.copy(pos);
+      scene.add(foodMesh);
+    }
+    
+    // Update camera to first-person behind head
+    function updateCamera() {
+      if (!snake.length) return;
+      const headPos = gridToWorld(snake[0].x, snake[0].z);
+      // Position camera slightly behind and above head based on direction
+      const behindOffset = new THREE.Vector3(-direction.x * 0.9, 0.8, -direction.z * 0.9);
+      camera.position.copy(headPos.clone().add(behindOffset));
+      
+      // Look at a point ahead of head
+      const lookAtPoint = headPos.clone().add(new THREE.Vector3(direction.x * 2.5, 0.6, direction.z * 2.5));
+      camera.lookAt(lookAtPoint);
+      
+      // Update direction display
+      document.getElementById('dirDisplay').textContent = `🐍 ${direction.name}`;
+    }
+    
+    // ---------- GAME LOGIC ----------
+    function randomFoodPosition() {
+      const maxAttempts = 500;
+      for (let i = 0; i < maxAttempts; i++) {
+        const fx = Math.floor(Math.random() * GRID_SIZE);
+        const fz = Math.floor(Math.random() * GRID_SIZE);
+        if (!snake.some(seg => seg.x === fx && seg.z === fz)) {
+          return { x: fx, z: fz };
+        }
+      }
+      // If grid full, game won
+      return null;
+    }
+    
+    function moveSnake() {
+      if (!gameActive || gameOverFlag) return;
+      
+      // Apply queued direction
+      direction = { ...nextDirection };
+      directionChangedThisTick = false;
+      
+      const head = snake[0];
+      const newHead = {
+        x: head.x + direction.x,
+        z: head.z + direction.z
+      };
+      
+      // Check wall collision
+      if (newHead.x < 0 || newHead.x >= GRID_SIZE || newHead.z < 0 || newHead.z >= GRID_SIZE) {
+        endGame('WALL');
+        return;
+      }
+      
+      // Check self collision (except tail which will move)
+      const willEat = (newHead.x === food.x && newHead.z === food.z);
+      const tailWillMove = !willEat;
+      
+      if (snake.some((seg, index) => {
+        if (index === snake.length - 1 && tailWillMove) return false;
+        return seg.x === newHead.x && seg.z === newHead.z;
+      })) {
+        endGame('SELF');
+        return;
+      }
+      
+      // Move snake
+      snake.unshift(newHead);
+      if (willEat) {
+        // Don't remove tail, grow
+        score = snake.length;
+        document.getElementById('score').textContent = score;
+        
+        const newFoodPos = randomFoodPosition();
+        if (newFoodPos) {
+          food = newFoodPos;
+        } else {
+          // Win condition
+          gameActive = false;
+          alert('🎉 YOU WIN! Amazing!');
+          resetGame();
+          return;
+        }
+      } else {
+        snake.pop();
+      }
+      
+      // Update visuals
+      updateSnakeMeshes();
+      updateFoodMesh();
+      updateCamera();
+    }
+    
+    function endGame(reason) {
+      if (!gameActive || gameOverFlag) return;
+      gameActive = false;
+      gameOverFlag = true;
+      
+      // Visual feedback
+      if (snakeMeshes.length > 0) {
+        snakeMeshes[0].children.forEach(child => {
+          if (child.material && child.material.color) {
+            child.material.color.setHex(0xff4444);
+            child.material.emissive?.setHex(0x440000);
+          }
+        });
+      }
+      
+      setTimeout(() => {
+        alert(`💀 GAME OVER (${reason})\nLength: ${snake.length}`);
+        resetGame();
+      }, 100);
+    }
+    
+    function resetGame() {
+      // Clear timer
+      if (moveTimer) clearInterval(moveTimer);
+      
+      snake = [
+        { x: 10, z: 10 },
+        { x: 9, z: 10 },
+        { x: 8, z: 10 }
+      ];
+      direction = { x: 1, z: 0, name: 'EAST' };
+      nextDirection = { x: 1, z: 0, name: 'EAST' };
+      food = { x: 14, z: 10 };
+      gameActive = true;
+      gameOverFlag = false;
+      directionChangedThisTick = false;
+      score = snake.length;
+      document.getElementById('score').textContent = score;
+      
+      updateSnakeMeshes();
+      updateFoodMesh();
+      updateCamera();
+      
+      moveTimer = setInterval(moveSnake, MOVE_INTERVAL_MS);
+    }
+    
+    // Direction change handler
+    function requestDirection(newDir) {
+      if (!gameActive || gameOverFlag) return;
+      if (directionChangedThisTick) return; // one change per tick
+      
+      // Prevent reversing
+      if (newDir.x === -direction.x && newDir.z === -direction.z) return;
+      
+      nextDirection = newDir;
+      directionChangedThisTick = true;
+    }
+    
+    // ---------- CONTROLS ----------
+    // Keyboard
+    window.addEventListener('keydown', (e) => {
+      const dir = keyDirectionMap[e.code];
+      if (dir) {
+        e.preventDefault();
+        requestDirection(dir);
+      }
+      // Restart with R key
+      if (e.code === 'KeyR') {
+        e.preventDefault();
+        resetGame();
+      }
+    });
+    
+    // Touch swipe for mobile
+    let touchStartX = 0, touchStartY = 0;
+    window.addEventListener('touchstart', (e) => {
+      if (e.target === renderer.domElement || e.target === labelRenderer.domElement || e.target.tagName !== 'BUTTON') {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        e.preventDefault();
+      }
+    }, { passive: false });
+    
+    window.addEventListener('touchend', (e) => {
+      if (!gameActive) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      const absDx = Math.abs(dx);
+      const absDy = Math.abs(dy);
+      
+      if (Math.max(absDx, absDy) < 20) return; // too small
+      
+      if (absDx > absDy) {
+        // Horizontal swipe
+        requestDirection(dx > 0 ? keyDirectionMap['ArrowRight'] : keyDirectionMap['ArrowLeft']);
+      } else {
+        // Vertical swipe
+        requestDirection(dy > 0 ? keyDirectionMap['ArrowDown'] : keyDirectionMap['ArrowUp']);
+      }
+    });
+    
+    // Restart button
+    document.getElementById('restartBtn').addEventListener('click', resetGame);
+    
+    // Window resize
+    window.addEventListener('resize', onWindowResize, false);
+    function onWindowResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      labelRenderer.setSize(window.innerWidth, window.innerHeight);
+    }
+    
+    // ---------- ANIMATION LOOP ----------
+    function animate() {
+      requestAnimationFrame(animate);
+      
+      // Subtle food animation
+      if (foodMesh) {
+        foodMesh.rotation.y += 0.02;
+        foodMesh.position.y = Math.sin(Date.now() * 0.01) * 0.08 + 0.45;
+      }
+      
+      // Render
+      renderer.render(scene, camera);
+      labelRenderer.render(scene, camera);
+    }
+    
+    // ---------- START ----------
+    resetGame();
+    animate();
+    
+    console.log('🐍 3D Snake ready! Use WASD / arrows / swipe.');
+  </script>
+</body>
+</html>
